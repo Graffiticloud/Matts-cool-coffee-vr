@@ -268,7 +268,7 @@ export function createApp({ spec, build }){
     if(gltfLoader) return gltfLoader;
     const [{ GLTFLoader }, { KTX2Loader }, { MeshoptDecoder }] = await Promise.all([
       import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/KTX2Loader.js'), import('three/addons/libs/meshopt_decoder.module.js')]);
-    const base = new URL('libs/basis/', import.meta.resolve ? import.meta.resolve('three/addons/') : 'https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/').href;
+    const base = new URL('libs/basis/', import.meta.resolve ? import.meta.resolve('three/addons/') : 'https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/').href;
     const ktx2 = new KTX2Loader().setTranscoderPath(base).detectSupport(renderer);
     return gltfLoader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
   }
@@ -293,6 +293,32 @@ export function createApp({ spec, build }){
     return Object.assign(g, { ready:done });
   };
   for(const a of spec.assets || []) kit.glb(a.src, a);
+  /* Gaussian splats (Spark, MIT, sparkjs.dev; needs three >= 0.180 and an "@sparkjsdev/spark" entry in the model's import map).
+     kit.splat(src, opts) works like kit.glb: a group at once, registered for build-in, filled when the file (.spz/.ply/.sog/
+     .splat/.ksplat) arrives, kept out of the static merge. One SparkRenderer serves every splat. maxStdDev √5 is Spark's VR
+     advice and looks the same as its default on desktop. Quest budget: 500k splats or fewer per model (see the skill). */
+  let sparkMod = null, sparkRenderer = null;
+  const splatPending = [];
+  async function getSpark(){
+    if(sparkMod) return sparkMod;
+    sparkMod = await import('@sparkjsdev/spark');
+    sparkRenderer = new sparkMod.SparkRenderer({ renderer, maxStdDev:Math.sqrt(5), ...(spec.spark || {}) });
+    scene.add(sparkRenderer);
+    return sparkMod;
+  }
+  kit.splat = (src, { pos = [0, 0, 0], rot = [0, 0, 0], scale = 1, parent = null, lod } = {}) => {
+    const g = new THREE.Group(); g.userData.splat = true;
+    g.position.set(...pos); g.rotation.set(...rot);
+    if(parent){ parent.add(g); g.scale.setScalar(scale); } else { kit.addBase(g); kit.builds[kit.builds.length - 1].base = scale; }
+    const done = getSpark().then(({ SplatMesh }) => {
+      const m = new SplatMesh({ url:src, ...(lod === undefined ? {} : { lod }) });
+      g.add(m); return m.initialized;
+    }).then(m => { g.userData.splatMesh = m; return m; })
+      .catch(e => { console.warn('splat', src, e); return null; });
+    splatPending.push(done);
+    return Object.assign(g, { ready:done });
+  };
+  for(const s of spec.splats || []) kit.splat(s.src, s);
   const sceneApi = build?.(kit, THREE) || {};
   const effect = name => { try{ sceneApi.effect?.(name); }catch(e){ console.warn('effect', name, e); } };
 
@@ -1465,7 +1491,7 @@ export function createApp({ spec, build }){
     const inv = new THREE.Matrix4().copy(world.matrixWorld).invert(), groups = new Map();
     world.traverse(o => {
       if(!o.isMesh || o.isInstancedMesh || o.material.transparent) return;
-      for(let p = o; p && p !== world; p = p.parent) if(p.userData.anim || p.userData.glb) return;
+      for(let p = o; p && p !== world; p = p.parent) if(p.userData.anim || p.userData.glb || p.userData.splat) return;
       const key = o.material.uuid + (o.castShadow ? '|s' : '|n');
       if(!groups.has(key)) groups.set(key, { mat:o.material, cast:o.castShadow, list:[] });
       groups.get(key).list.push(o);
@@ -1496,6 +1522,8 @@ export function createApp({ spec, build }){
     gtao.updatePdMaterial({ lumaPhi:10, depthPhi:2, normalPhi:3, radius:5, radiusExponent:1, rings:2, samples:16 });
   }catch(e){}
   gtao.blendIntensity = 0.9;
+  /* splats carry their own captured shading and write no normals, so GTAO only darkens them: off when a model has splats */
+  if((spec.splats?.length || spec.gtao === false) && spec.gtao !== true) gtao.enabled = false;
   composer.addPass(gtao); composer.addPass(new OutputPass());
 
   const controls = new OrbitControls(camera, renderer.domElement);
