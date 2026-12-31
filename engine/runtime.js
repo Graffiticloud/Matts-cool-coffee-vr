@@ -667,7 +667,7 @@ export function createApp({ spec, build }){
       lines.push(`Current quiz question: ${q.q}`);
       lines.push('Options: ' + q.options.map((o, i) => `(${i + 1}) ${o}`).join(' '));
       if(a) lines.push(`The student chose "${q.options[a.chosen]}", which is ${a.correct ? 'correct' : 'incorrect'}. The correct answer is "${q.options[a.answer]}". Teaching note: ${a.explain}`);
-      else lines.push('The student has NOT answered this question yet. Do not reveal or confirm the correct option; give a hint or ask a guiding question instead.');
+      else lines.unshift('The student has NOT answered the current quiz question yet. Do not reveal or confirm the correct option; give a hint or ask a guiding question instead.');   // first, so trimming can never remove it
     }
     if(SORT && Object.keys(sortDone).length){
       lines.push('The student has sorted future statements in the cone (card: zone / horizon / whether they want it): ' + SORT.cards.filter(c => sortDone[c.id]).map(c => `"${c.text}": ${sortDone[c.id].zone} / ${sortDone[c.id].horizon} / ${prefLabel[sortDone[c.id].pref]}`).join('; '));
@@ -679,7 +679,7 @@ export function createApp({ spec, build }){
       if(TL.ideas) lines.push(`Where the model places each idea, as judged from ${st.year}: ` + TL.ideas.map(d => `${d.label}: ${d.at[tl.stop]}`).join('; ') + '. These are illustrative readings, not facts; invite the student to contest them.');
     }
     if(scen?.s.mode === 'reflect') lines.push(`The student is in the reflective scenario "${scen.s.title}", on "${scen.s.steps[scen.stepId].title}". There is no right answer: steelman the position they took, then give the strongest counter-argument.`);
-    return lines.join('\n').slice(0, 3800);
+    return lines.join('\n').slice(0, 8000);   // keep in step with MAX_CONTEXT in ops/tutor-worker/worker.js
   }
   let lastQid = null;
   function suggestions(){
